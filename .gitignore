@@ -221,3 +221,15 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Moyu local gallery database, uploads, session keys and developer settings
+/data/
+/uploads/
+*.db
+*.db-*
+*.sqlite*
+.env
+.env.*
+.venv/
+.vscode/
+.idea/
