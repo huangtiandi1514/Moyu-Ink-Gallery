@@ -9,6 +9,7 @@ const paths7={
  gallery:'M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6M7 15l4-5 3 3 2-2 2 4',
  grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
  list:'M3 4h5v5H3zM12 6h9M3 15h5v5H3zM12 17h9',
+ music:'M9 18V6l11-3v12M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0M20 15a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
  play:'M6 4v16l13-8Z',pause:'M8 5v14M16 5v14',
  moon:'M20 15A9 9 0 0 1 9 3a9 9 0 1 0 11 12Z',
  sun:'M17 12a5 5 0 1 0-10 0 5 5 0 0 0 10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5',
@@ -134,7 +135,7 @@ function layout7(){
  }
 }
 function masthead(){
- return `<header>${logo}<nav>${nav.map(x=>link(x)).join('')}</nav><div class="search">${icon7('search')}<input type="search" placeholder="搜索作品、创作者" aria-label="搜索"><div id="suggest"></div></div>
+ return `<header>${logo}<nav>${nav.map(x=>link(x)).join('')}${link('游艺阁')}</nav><div class="search">${icon7('search')}<input type="search" placeholder="搜索作品、创作者" aria-label="搜索"><div id="suggest"></div></div>
  <div class="mode"><button id="weather" title="切换四季">${seasons[season]}</button><button id="night" aria-label="切换昼夜">${icon7(localStorage.moyuNight==='1'?'sun':'moon')}</button><a href="#消息" title="消息中心" class="bell" aria-label="消息中心">${icon7('bell')}${data.inbox.some(n=>!n.seen)?'<i></i>':''}</a><a class="fav" aria-label="收藏夹" title="收藏夹" href="#收藏">${icon7('save')}</a></div>
  <a class="post" href="#投稿">${icon7('send')}投稿</a><a class="avatar" href="#我的作品" title="个人空间" aria-label="个人空间">${portrait(data.avatar,data.me)}</a><button id="menu" aria-label="折叠导航栏">${icon7('menu')}</button></header>`
 }
@@ -147,8 +148,9 @@ function carousel(list){
 
  const end=document.createElement('footer')
  end.className='end8'
- end.innerHTML=`<button>回到卷首 ${icon7('arrow')}</button><div aria-hidden="true">墨屿</div>`
+ end.innerHTML=`<button>回到卷首 ${icon7('arrow')}</button><a class="hallLink" href="#游艺阁">游艺阁 · 更多游戏 ↗</a><section class="verse104" aria-label="拾字成诗"></section>`
  $('.home7').append(end)
+ verse104(end.querySelector(".verse104"))
 
  const quiet=matchMedia('(prefers-reduced-motion: reduce)').matches
  end.querySelector('button').onclick=()=>window.scrollTo({top:0,behavior:quiet?'instant':'smooth'})

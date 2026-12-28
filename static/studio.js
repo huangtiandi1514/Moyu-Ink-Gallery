@@ -245,8 +245,8 @@ function seal(w){
 function stampForm(w,home=false){
  const o=w.stamped||home?w:data
  const choose=(key,labels,defaultKey=0)=>labels.map((name,i)=>`<label><input type="radio" name="${key}" value="${i}" ${Number(o[key]??defaultKey)===i?'checked':''}><span>${name}</span></label>`).join('')
- return `<section class="stampLab"><div class="stampTitle"><b>${home?'默认印章':'自定义印章'}</b>${home?'':`<label><input type="checkbox" name="stamped" value="1" ${w.stamped?'checked':''}> 盖在作品上</label>`}</div>
- <div class="stampImport"><label>＋ 上传图片印章<input type="file" class="pickSeal" accept=".jpg,.jpeg,.png,.webp,image/png,image/jpeg,image/webp"></label><button type="button" class="useType">改用文字</button><button type="button" class="keepSeal">存入印章册</button></div>
+ return `<section class="stampLab"><div class="stampTitle"><b>${home?'默认印章':'自定义印章'}</b>${home?'':`<label><input type="checkbox" name="stamped" value="1" ${w.stamped?'checked':''}> 添加印章</label>`}</div>
+ <fieldset class="sealFields103"><div class="stampImport"><label>＋ 上传图片印章<input type="file" class="pickSeal" accept=".jpg,.jpeg,.png,.webp,image/png,image/jpeg,image/webp"></label><button type="button" class="useType">改用文字</button><button type="button" class="keepSeal">存入印章册</button></div>
  <input type="hidden" name="stampImage" value="${esc(o.stampImage||'')}">
  <small class="fileStatus" role="status">JPG、PNG、WebP · 最大 5 MB</small><div class="myStamps"></div>
  <div class="stampLead"><div class="proof"></div><label>印文 · 1 至 4 字<input name="seal" placeholder="如 墨屿山人" maxlength="4" value="${esc(o.seal||'')}"></label></div>
@@ -259,12 +259,13 @@ function stampForm(w,home=false){
  <small>在预览图上拖动盖章，或选上方四角定位</small>
  <label>旋转 −45° 至 45°<input type="range" min="0" max="90" name="angle" value="${Number(o.angle??45)}"></label>
  <label>不透明度<input type="range" min="10" max="100" name="alpha" value="${Number(o.alpha??100)}"></label>
-</section>`
+</fieldset></section>`
 }
 function bindStamp(form){
  const lab=form.querySelector('.stampLab'),enabled=form.elements.stamped,word=form.elements.seal
  function refresh(e){
-  if(enabled&&e&&e.target!==enabled&&!e.target.classList?.contains("pickSeal"))enabled.checked=true
+  const settings=lab.querySelector('.sealFields103')
+  settings.hidden=settings.disabled=!!enabled&&!enabled.checked
   if(e?.target?.classList?.contains('pickSeal'))return
   const custom=!!form.elements.stampImage.value
   lab.classList.toggle('hasGraphic',custom)
@@ -394,7 +395,7 @@ function dashboard(p,top){
  let measures=[['作品',own.length],['浏览与播放',sum('views')],['独立访客',stats.visitors],['获赞',sum('likes')],['被收藏',sum('saves')],['评论',sum('comments')],['粉丝',stats.fans],['活跃天数',stats.days]]
  if(p==='消息'){
   const through=Math.max(0,...data.inbox.map(n=>n.id))
-  display5(p,top,'<section class="messages">'+(data.inbox.map(n=>'<a href="#w'+n.w+'">'+esc(n.name)+'　'+esc(n.msg)+'　《'+esc(work(n.w)?.title)+'》</a>').join('')||'<p>暂时没有新消息。</p>')+'</section>')
+  display5(p,top,'<section class="messages">'+(data.inbox.map(n=>!n.w?link('作者/'+n.actor,n.name+'　'+n.msg):'<a href="#w'+n.w+'">'+esc(n.name)+'　'+esc(n.msg)+'　《'+esc(work(n.w)?.title)+'》</a>').join('')||'<p>暂时没有新消息。</p>')+'</section>')
   showDot(false)
   if(through)updateBell(through)
   return
@@ -432,12 +433,85 @@ function dashboard(p,top){
   }return
  }
 }
+async function follow104(button,w,refresh){
+ if(button.disabled)return
+ const active=!marked('follow',w)
+ button.disabled=true
+ try{
+  await api('creator',{author:w.author,active:+active})
+  if(button.isConnected){refresh();toast((active?'已关注 ':'已取消关注 ')+w.name)}
+ }finally{button.disabled=false}
+}
+function addFollow104(w){
+ if(w.author==data.uid)return
+ const b=document.createElement('button')
+ b.className='creator104'
+ function refresh(){
+  const on=marked('follow',w)
+  b.textContent=on?'已关注 · 取消关注':'＋ 关注作者'
+  b.setAttribute('aria-pressed',String(on))
+ }
+ refresh();b.onclick=()=>follow104(b,w,refresh)
+ $('.banner').append(b)
+}
+async function emptyCreator104(p){
+ const author=Number(p.slice(3)),turn=navigation
+ let person
+ try{
+  if(Number.isSafeInteger(author)&&author>0)person=(await api('authorInfo',{author})).person
+ }catch(error){
+  if(!data||place()!==p||turn!==navigation)return
+  if(!error.message.includes('不存在'))toast(error.message)
+ }
+ if(!data||place()!==p||turn!==navigation)return
+ if(!person){
+  paint(header()+'<main><h2>暂时无法查看这位创作者</h2>'+link('首页','返回首页')+'</main>')
+  bind();return
+ }
+ const w={...person,author}
+ paint(header()+'<main>'+faceBanner(w,false)+'<p>这位创作者还没有发布作品。</p></main>')
+ bind();addFollow104(w)
+}
 function editArt(w){
- let dialog=document.createElement('dialog');dialog.className='shareBox'
- dialog.innerHTML=`<form><input type="hidden" name="w" value="${w.id}"><input name="title" maxlength="60" required value="${esc(w.title)}"><textarea name="descr" maxlength="500">${esc(w.descr)}</textarea><select name="topic"><option value="">未分类</option>${options(data.categories.slice(0,6),w.topic)}</select>${stampForm(w)}<button class="solid">保存作品</button><button type="button">取消</button></form>`
- dialog.classList.add('stampDialog');document.body.append(dialog);bindStamp(dialog.querySelector('form'));dialog.showModal();dialog.onclose=()=>dialog.remove()
- dialog.querySelector('form > [type=button]').onclick=()=>dialog.close()
- dialog.querySelector('form').onsubmit=async e=>{e.preventDefault();await api('edit',new FormData(e.target));dialog.close();render()}
+ if(w.author!=data.uid)return
+ const dialog=document.createElement('dialog')
+ dialog.className='shareBox stampDialog edit104'
+ dialog.setAttribute('aria-label','编辑作品')
+ dialog.innerHTML=`<form><h2>编辑作品</h2>
+ <input type="hidden" name="w" value="${w.id}"><input type="hidden" name="source" value="${esc(w.url)}">
+ <label>作品名称<input name="title" maxlength="60" required value="${esc(w.title)}"></label>
+ <label>创作故事<textarea name="descr" maxlength="500">${esc(w.descr)}</textarea></label>
+ <label>作品题材<select name="topic"><option value="">未分类</option>${options(data.categories.slice(0,6),w.topic)}</select></label>
+ <label>替换${w.kind} · 留空保留原件<input name="file" type="file" accept="${formats103[w.kind]}"></label>
+ ${w.kind==='音频'?`<label>更换配画 · 图片或视频<input name="visual" type="file" accept="${formats103.图片},${formats103.视频}"></label>
+ <label><input type="checkbox" name="removeVisual" value="1"> 移除原配画</label>`:''}
+ ${stampForm(w)}<button class="solid">保存修改</button><button type="button">取消</button></form>`
+ document.body.append(dialog)
+ const form=dialog.querySelector('form'),{file,visual,removeVisual}=form.elements
+ if(visual){
+  visual.onchange=()=>{if(visual.files.length)removeVisual.checked=false}
+  removeVisual.onchange=()=>{if(removeVisual.checked)visual.value=''}
+ }
+ bindStamp(form)
+ const proof=form.querySelector('.proof')
+ if(w.kind==='图片'){proof.style.backgroundImage='url("'+w.cover+'")';proof.style.backgroundSize='cover'}
+ dialog.onclose=()=>{if(proof.dataset.url)URL.revokeObjectURL(proof.dataset.url);dialog.remove()}
+ form.querySelector(':scope > [type=button]').onclick=()=>dialog.close()
+ form.onsubmit=async e=>{
+  e.preventDefault()
+  const submit=form.querySelector('.solid'),main=file.files[0],extra=visual?.files[0]
+  if(main&&kind103(main)!==w.kind)return toast('请上传'+w.kind+'文件')
+  if(extra&&!['图片','视频'].includes(kind103(extra)))return toast('请上传图片或视频作为配画')
+  if((main?.size||0)+(extra?.size||0)>256*1024**2)return toast('文件合计超过 256 MB')
+  if(submit.disabled)return
+  submit.disabled=true
+  try{
+   if(playing?.w.id===w.id)playing.v.pause()
+   await api('edit',new FormData(form))
+   if(dialog.open){playing=null;dialog.close();render();toast('作品已更新')}
+  }finally{submit.disabled=false}
+ }
+ dialog.showModal()
 }
 function savedPage(top){
  const folders=data.folders

@@ -17,7 +17,7 @@ function toast(s){
 let requestQueue=Promise.resolve()
 function api(op,obj={},keepalive=false){
  const send=()=>requestArt(op,obj,keepalive)
- if(['seen','unread','people','notes','view','progress'].includes(op))return send()
+ if(['seen','unread','people','authorInfo','notes','view','progress'].includes(op))return send()
  const pending=requestQueue.then(send)
  requestQueue=pending.catch(()=>{})
  return pending
@@ -31,7 +31,7 @@ async function requestArt(op,obj,keepalive){
   if(data?.uid===before){data=null;playing=null;auth()}
   throw Error('请先登录')
  }
- if(!r.ok)throw Error(r.status===404?'内容已不存在，请刷新后重试':r.status==413?'文件超过 256 MB':op=='upload'?'请检查文件格式和内容':'操作失败，请重试')
+ if(!r.ok)throw Error(r.status===404?'内容已不存在，请刷新后重试':r.status==413?'文件超过 256 MB':['edit','upload'].includes(op)?'请检查文件格式、作品名称和印章':'操作失败，请重试')
  let res=await r.json()
  if(res.error)throw Error(res.error)
  if(res.works)data=res
@@ -159,6 +159,7 @@ function render(){
  if(place()==='私人庭院'||place().startsWith('庭院/')){history.replaceState(null,'','#首页')}
  const p=place(),all=data.works,hot=[...all].sort((a,b)=>(b.likes*4+b.views+b.saves*3)-(a.likes*4+a.views+a.saves*3)||a.id-b.id)
  document.documentElement.style.setProperty('--mood',p==='首页'&&feeling()?'#'+feeling()[2]:'transparent')
+ if(p==='游艺阁'||p.startsWith('游艺阁/'))return hall105(p.split('/')[1])
  if(pages6.includes(p)||p==='印章册'||p.startsWith('画册/'))return world6(p)
  if(/^w\d+$/.test(p)){
   const target=work(p.slice(1))
@@ -171,7 +172,8 @@ function render(){
  if(nav.slice(3).includes(p))list=all.filter(w=>w.kind==p)
  if(p=='关注')list=all.filter(w=>marked('follow',w)||marked('track',w))
  if(p.startsWith('搜索/'))return searchPage(p.slice(3))
- if(p.startsWith('作者/')){list=all.filter(w=>w.author==p.slice(3));list.sort((a,b)=>b.featured-a.featured);if(list.length)top=faceBanner(list[0],false);title=(list[0]?.name||'作者')+' 的作品'}
+ if(p.startsWith('作者/')){list=all.filter(w=>w.author==p.slice(3));list.sort((a,b)=>b.featured-a.featured);if(!list.length)return emptyCreator104(p)
+ top=faceBanner(list[0],false);title=(list[0]?.name||'作者')+' 的作品'}
  if(space){
  top=menu5()
  if(p==='收藏')return savedPage(top)
@@ -179,12 +181,13 @@ function render(){
  list=all.filter(w=>[w.author==data.uid,marked('save',w),marked('follow',w),marked('track',w),w.stamp][tabs.indexOf(p)])
  if(p=='我的作品')list.sort((a,b)=>b.featured-a.featured)
  if(p=='浏览历史')list.sort((a,b)=>b.stamp-a.stamp)
- if(p=='关注创作者')list=[...new Map(list.map(w=>[w.author,w])).values()]
+ if(p=='关注创作者')list=data.creators||[...new Map(list.map(w=>[w.author,w])).values()]
  }
  const showcase=['首页','图片','热门','关注','视频','音频'].includes(p)
  let content=`<div class="heading"><h2>${esc(title)}</h2>${showcase?switch7(p):''}</div><div class="grid ${showcase?'exhibit7':''}">${list.map(w=>p=='关注创作者'?link('作者/'+w.author,w.name+' 的作品 →'):card(w)).join('')||'<p>这里还没有作品。</p>'}</div>`
- if(p=='投稿')content=`<form class="upload"><h2>发布作品</h2><div class="step7">01　作品资料</div><input name="title" required maxlength="60" placeholder="作品名称"><textarea name="descr" placeholder="说说创作背后的故事…" maxlength="500"></textarea><select name="topic" aria-label="作品分类"><option value="">选择作品题材</option>${data.categories.slice(0,6).map(t=>'<option>'+t+'</option>').join('')}</select><input type="file" name="file" required accept=".jpg,.jpeg,.png,.gif,.webp,.mp4,.webm,.mp3,.m4a,.wav,.ogg,.flac"><small>图片 JPG / PNG / GIF / WebP　视频 MP4 / WebM　音频 MP3 / M4A / WAV / OGG / FLAC<br>单次请求上限 256 MB</small><div class="step7">02　落款与印章</div>${stampForm({})}<button class="solid">发布作品</button></form>`
+ if(p=='投稿')content=`<form class="upload"><h2>发布作品</h2>${upload103()}<div class="step7">作品资料</div><input name="title" required maxlength="60" placeholder="作品名称"><textarea name="descr" placeholder="说说创作背后的故事…" maxlength="500"></textarea><select name="topic" aria-label="作品分类"><option value="">选择作品题材</option>${data.categories.slice(0,6).map(t=>'<option>'+t+'</option>').join('')}</select>${stampForm({})}<button class="solid">发布作品</button></form>`
  paint(header()+'<main class="'+(p==='首页'?'home7':'')+'">'+top+content+'</main>');bind()
+ if(p.startsWith('作者/'))addFollow104(list[0])
  if($('.exhibit7'))layout7()
  if($('#gallery')){$('#gallery').onclick=()=>gallery()}
  if($('#hero')){
@@ -193,14 +196,14 @@ function render(){
  }
  if(space)$('#out').onclick=async()=>{await api('logout');data=null;history.replaceState(null,'','/');auth()}
  if(p=='投稿')bindStamp($('form'))
- if(p=='投稿')$('form').onsubmit=async e=>{e.preventDefault();let b=$('form .solid');b.disabled=true;try{await api('upload',new FormData(e.target));location.hash='我的作品';toast('作品已发布')}finally{b.disabled=false}}
+ if(p=='投稿')$('form').onsubmit=async e=>{e.preventDefault();let b=$('form .solid');b.disabled=true;try{const body=new FormData(e.target);await validate103(body);await api('upload',body);location.hash='我的作品';toast('作品已发布')}finally{b.disabled=false}}
 }
 function save(){
  if(!playing)return
  let {v,w}=playing
  if(!playing.ready||!Number.isFinite(v.duration)||v.duration<=0)return
  w.pos=v.currentTime;w.dur=v.duration
- return api('progress',{w:w.id,pos:w.pos,dur:w.dur},true).catch(e=>{if(e.message!=='请先登录')toast('进度保存失败，请检查网络')})
+ return api('progress',{w:w.id,source:w.url,pos:w.pos,dur:w.dur},true).catch(e=>{if(e.message!=='请先登录')toast('进度保存失败，请检查网络')})
 }
 let streamTimer
 const metric=w=>w.kind==='图片'?'浏览':'播放'
@@ -232,14 +235,15 @@ async function detail(w){
  const isImage=!video&&!audio
  const ext=w.url.split('.').pop().split('?')[0]
  const filename=w.title+(w.url.startsWith('blob:')?(w.suffix||''):'.'+ext)
- paint(header()+`<main class="detail"><div class="catalog7"><a href="#首页">墨屿</a>　/　${link(w.kind)}　/　${esc(w.topic||w.kind)}<span>NO. ${String(w.id).padStart(4,'0')}</span></div><div class="stage">${video?'<video controls playsinline src="'+w.url+'"></video>':'<div class="viewport"><img src="'+w.cover+'" alt="'+esc(w.title)+'"></div>'}${w.stamped?seal(w):""}<div id="sky"></div>${audio?'<audio controls src="'+w.url+'"></audio>':''}</div>
+ paint(header()+`<main class="detail"><div class="catalog7"><a href="#首页">墨屿</a>　/　${link(w.kind)}　/　${esc(w.topic||w.kind)}<span>NO. ${String(w.id).padStart(4,'0')}</span></div><div class="stage">${video?'<video controls playsinline src="'+w.url+'"></video>':audio&&w.backdrop?'<video class="film103" muted loop playsinline preload="metadata" poster="'+w.cover+'" src="'+w.backdrop+'"></video>':'<div class="viewport"><img src="'+w.cover+'" alt="'+esc(w.title)+'"></div>'}${w.stamped?seal(w):""}<div id="sky"></div>${audio?'<audio controls src="'+w.url+'"></audio>':''}</div>
  <div class="tools">${isImage?"<button id=immersive>⛶ 画廊</button>":""}<label class="switch"><input type="checkbox" role="switch" id="bullet"><span></span>弹幕</label>
  ${isImage?'<button id="smaller" aria-label="缩小">−</button><button id="scale" title="恢复原始比例">100%</button><button id="larger" aria-label="放大">＋</button>':'<label>倍速 <select id="speed">'+[0.5,0.75,1,1.25,1.5,1.75,2,3].map(x=>'<option '+(x===1?'selected':'')+' value="'+x+'">'+x+'×</option>').join('')+'</select></label>'}
  <a download="${esc(filename)}" href="${w.url}">↓ 下载${w.kind}</a></div>
  <section class="wall7"><h2>${esc(w.title)}</h2>${link('作者/'+w.author,w.name)}　<small>${metric(w)} <span id="count">${w.views}</span></small><p>${esc(w.descr)}</p></section>
  <div class="tabs" id="actions"></div><button id="reply" hidden></button><form class="talk"><input name="body" required maxlength="500" placeholder="写下你的评论…"><button class="solid">发送评论</button></form><div id="comments"></div></main>`)
  bind()
- let stage=$('.stage'),v=stage.querySelector('video,audio'),last=0
+ let stage=$('.stage'),v=stage.querySelector(audio?'audio':'video'),last=0
+ if(audio&&w.backdrop)couple103(v,stage.querySelector('.film103'))
  const anchors=detail6(w,stage,v)
  notes=[];danOn=false;streamTimer=null
  const sky=$('#sky'),seen=new Set()
@@ -282,11 +286,13 @@ async function detail(w){
  }
  function actions(){
  let a=work(id)
- $('#actions').innerHTML=Object.entries({like:'♡ 点赞 '+a.likes,save:'☆ 收藏 '+a.saves,track:'关注作品',...(a.author==data.uid?{}:{follow:'关注作者'}),share:'↗ 转发',hide:marked('hide',a)?'恢复推荐':'不感兴趣'}).map(([k,t])=>'<button data-k="'+k+'" class="'+(k!='share'&&marked(k,a)?'active':'')+'">'+(k!='share'&&marked(k,a)?'✓ ':'')+t+'</button>').join('')
+ $('#actions').innerHTML=Object.entries({like:'♡ 点赞 '+a.likes,save:'☆ 收藏 '+a.saves,track:'关注作品',...(a.author==data.uid?{edit:'编辑作品'}:{follow:marked('follow',a)?'已关注作者':'关注作者'}),share:'↗ 转发',hide:marked('hide',a)?'恢复推荐':'不感兴趣'}).map(([k,t])=>'<button data-k="'+k+'" class="'+(k!='share'&&marked(k,a)?'active':'')+'">'+(k!='share'&&marked(k,a)?'✓ ':'')+t+'</button>').join('')
  }
  actions()
  $('#actions').onclick=async e=>{
  let k=e.target.dataset.k;if(!k)return
+ if(k==='edit')return editArt(work(id))
+ if(k==='follow')return follow104(e.target,w,actions)
  if(k=='share')return shareWork(w,filename)
  if(e.target.disabled)return
  e.target.disabled=true

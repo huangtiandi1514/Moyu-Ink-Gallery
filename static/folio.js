@@ -49,7 +49,8 @@ function folio(){
    releasePreview=()=>{if(owned)URL.revokeObjectURL(url);releasePreview=()=>{}}
   }
   if(!post&&data.avatar)preview('img',data.avatar)
-  file.addEventListener('change',()=>{
+  if(post)bindMedia103(form,mount)
+  else file.addEventListener('change',()=>{
    const f=file.files[0]
    if(!f){releasePreview();mount.replaceChildren();if(!post&&data.avatar)preview('img',data.avatar);return}
    preview(f.type.startsWith('audio/')?'audio':f.type.startsWith('video/')?'video':'img',URL.createObjectURL(f),true)
@@ -207,14 +208,14 @@ function compose10(main,p,make){
    const drop=make('drop10','<button type="button">选择或拖入作品</button>')
    $('.draft9').after(drop)
    drop.firstChild.onclick=()=>file.click()
-   file.addEventListener('change',()=>drop.firstChild.textContent=file.files[0]?.name||'选择或拖入作品')
+   file.addEventListener('change',()=>drop.firstChild.textContent=file.files[0]?.name||'选择或拖入'+form.elements.kind.value)
    const area=$('.preview9')
    area.ondragover=e=>{e.preventDefault();area.classList.add('over10')}
    area.ondragleave=()=>area.classList.remove('over10')
    area.ondrop=e=>{
     e.preventDefault();area.classList.remove('over10')
     const files=e.dataTransfer.files
-    if(files.length!==1||!file.accept.split(',').some(x=>files[0].name.toLowerCase().endsWith(x)))return toast('请拖入一个支持的图片、视频或音频文件')
+    if(files.length!==1||!file.accept.split(',').some(x=>files[0].name.toLowerCase().endsWith(x)))return toast('请拖入一个'+form.elements.kind.value+'文件')
     file.files=files;file.dispatchEvent(new Event('change',{bubbles:true}))
    }
   }
@@ -223,4 +224,85 @@ function compose10(main,p,make){
   const page=pages6.indexOf(p)
   if(page>=0)heading.querySelector('.folioTag').textContent=['心境','寄语','典藏','共创','探索'][page]+'　/　'+['MOOD','LANTERNS','ALBUMS','SCROLL','STARS'][page]
  }
+}
+
+const formats103={图片:'.jpg,.jpeg,.png,.gif,.webp',视频:'.mp4,.webm',音频:'.mp3,.m4a,.wav,.ogg,.flac'}
+function kind103(f){
+ if(!f)return ''
+ const suffix='.'+f.name.split('.').pop().toLowerCase()
+ return Object.keys(formats103).find(k=>formats103[k].split(',').includes(suffix))||''
+}
+function couple103(audio,film){
+ film.muted=true;film.loop=true;film.playsInline=true
+ function align(){
+  if(!Number.isFinite(film.duration)||!film.duration)return
+  film.currentTime=audio.currentTime%film.duration
+  film.playbackRate=audio.playbackRate
+ }
+ function start(){align();film.play().catch(()=>{})}
+ film.addEventListener('loadedmetadata',()=>{if(!audio.paused)start();else align()})
+ audio.addEventListener('playing',start)
+ for(const event of ['waiting','ended','pause'])audio.addEventListener(event,()=>film.pause())
+ for(const event of ['seeked','ratechange'])audio.addEventListener(event,align)
+}
+function upload103(){
+ return '<fieldset class="media103"><legend>作品类型</legend>'+Object.keys(formats103).map((k,i)=>'<label><input type="radio" name="kind" value="'+k+'" '+(!i?'checked':'')+'><span>'+icon7(['gallery','play','music'][i]) +k+'</span></label>').join('')+'</fieldset>'+
+ '<label class="source103"><b id="fileTitle">上传图片</b><input name="file" type="file" required><small id="fileTypes"></small></label>'+
+ '<div class="source103" id="companion" hidden><label for="visual103"><b>音频配画</b>　选填</label><input id="visual103" type="file" name="visual" accept="'+formats103.图片+','+formats103.视频+'"><small>可选一张图片或一段视频。视频静音循环播放。</small><button type="button" hidden id="clear103">移除配画</button></div><small>单次投稿合计上限 256 MB</small>'
+}
+function bindMedia103(form,mount){
+ const {file,kind,visual}=form.elements,clear=$('#clear103')
+ const title=$('#fileTitle'),types=$('#fileTypes'),group=$('#companion')
+ function update(){
+  const primary=file.files[0],extra=visual.files[0]
+  clear.hidden=!extra
+  releasePreview();mount.replaceChildren()
+  const urls=[]
+  function add(f,tag){
+   const el=document.createElement(tag)
+   el.src=URL.createObjectURL(f);urls.push(el.src)
+   if(tag==='img')el.alt='配图预览'
+   else{el.playsInline=true;el.preload='metadata';el.controls=true}
+   mount.append(el)
+   return el
+  }
+  releasePreview=()=>{urls.forEach(u=>URL.revokeObjectURL(u));releasePreview=()=>{}}
+  const audio=kind.value==='音频'
+  mount.classList.toggle('sound103',audio)
+  let film
+  if(audio&&extra){
+   if(kind103(extra)==='视频'){
+    film=add(extra,'video');film.controls=false;film.muted=true
+   }else add(extra,'img')
+  }
+  if(primary){
+   const el=add(primary,audio?'audio':kind.value==='视频'?'video':'img')
+   if(film)couple103(el,film)
+  }
+ }
+ function reset(){
+  file.value=visual.value=''
+  file.accept=formats103[kind.value]
+  title.textContent='上传'+kind.value
+  types.textContent=file.accept.replaceAll('.','').split(',').join(' / ').toUpperCase()
+  group.hidden=visual.disabled=kind.value!=='音频'
+  const b=$('.drop10 button');if(b)b.textContent='选择或拖入'+kind.value
+  file.dispatchEvent(new Event('change',{bubbles:true}))
+ }
+ form.querySelectorAll('[name=kind]').forEach(r=>r.onchange=reset)
+ for(const field of [file,visual])field.addEventListener('change',()=>{
+  const f=field.files[0]
+  if(f&&!(field===file?kind103(f)===kind.value:['图片','视频'].includes(kind103(f)))){
+   field.value='';toast(field===file?'请上传'+kind.value+'文件':'配画仅支持图片或视频')
+  }
+  update()
+ })
+ clear.onclick=()=>{visual.value='';update()}
+ reset()
+}
+async function validate103(body){
+ const file=body.get('file'),visual=body.get('visual'),kind=body.get('kind')
+ if(!file?.size||kind103(file)!==kind)throw Error('请上传有效的'+kind+'文件')
+ if(visual?.name&&(!visual.size||kind!=='音频'||!['图片','视频'].includes(kind103(visual))))throw Error('配画仅支持图片或视频')
+ if(file.size+(visual?.size||0)>256*1024**2)throw Error('投稿文件合计超过 256 MB')
 }

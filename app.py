@@ -5,6 +5,7 @@ from pathlib import Path
 from secrets import token_hex,randbelow
 import sqlite3,time,os,webbrowser,threading
 from PIL import Image
+import av
 
 os.chdir(Path(__file__).parent)
 app=Flask(__name__)
@@ -24,7 +25,7 @@ def db():
 @app.teardown_appcontext
 def close(error):
     if 'db' in g:g.db.close()
-    if 'pending_media' in g:g.pending_media.unlink(missing_ok=True)
+    for path in g.get('pending_media',[]):path.unlink(missing_ok=True)
 
 def query(sql,*args):return db().execute(sql,args)
 def rows(sql,*args):return [dict(x) for x in query(sql,*args)]
@@ -89,7 +90,7 @@ with app.app_context():
 
 with app.app_context():
     for table, fields in {'users':['design text','seal text','skin integer default 0','reverse integer default 0'],
-                          'art':['impression text','featured integer default 0','stamped integer default 0'],
+                          'art':['backdrop text','impression text','featured integer default 0','stamped integer default 0'],
                           'notes':['parent integer','pinned integer default 0']}.items():
         existing={r['name'] for r in query('pragma table_info('+table+')')}
         for field in fields:
@@ -215,6 +216,15 @@ with app.app_context():
 def notify(dest,u,msg,w):
     if dest!=u:query('insert into inbox(recipient,actor,msg,w) values(?,?,?,?)',dest,u,msg,w)
 
+def audio_visual(visual):
+    if not visual:return '/static/0.jpg',None
+    poster=[]
+    vt,source=upload(visual,('图片','视频'),poster)
+    if vt=='图片':return source,None
+    path,cover=media_path('jpg')
+    poster[0].save(path,quality=88)
+    return cover,source
+
 def studio(op,u,d):
     if op=='decor':
         query('update users set design=? where id=?',json.dumps(design(d)),u)
@@ -239,9 +249,27 @@ def studio(op,u,d):
             query('update art set featured=0 where author=?',u)
             query('update art set featured=? where id=?',1-a['featured'],w)
         if op=='edit':
+            if 'source' in d and d['source']!=a['url']:
+                return {'error':'原文件已被替换，请刷新后重新编辑'}
             if not d['title'].strip():return {'error':'请填写作品名称'}
             query('update art set title=?,descr=?,topic=?,stamped=? where id=?',d['title'].strip()[:60] or a['title'],d['descr'][:500],d.get('topic','')[:20],int(d.get('stamped')=='1'),w)
-        if op=='edit':freeze(w,u,d)
+            freeze(w,u,d)
+            if set(request.files)-{'file','visual'} or any(len(request.files.getlist(key))>1 for key in request.files):abort(400)
+            main,visual=request.files.get('file'),request.files.get('visual')
+            url,cover,backdrop=a['url'],a['cover'],a['backdrop']
+            if main:
+                _,url=upload(main,[a['kind']])
+                cover=url if a['kind']=='图片' else '/static/0.jpg' if a['kind']=='视频' else cover
+                query('update history set pos=0,dur=0 where w=?',w)
+            if visual or d.get('removeVisual')=='1':
+                if a['kind']!='音频':abort(400)
+                cover,backdrop=audio_visual(visual)
+            query('update art set url=?,cover=?,backdrop=? where id=?',url,cover,backdrop,w)
+            db().commit()
+            g.pop('pending_media',None)
+            for old in {a['url'],a['cover'],a['backdrop']}-{url,cover,backdrop}:
+                if old and old.startswith('/media/'):
+                    (data/'uploads'/Path(old).name).unlink(missing_ok=True)
         if op=='delete':
             clear_work(w)
             query('delete from hearts where n in (select id from notes where w=?)',w)
@@ -249,8 +277,9 @@ def studio(op,u,d):
             query("delete from mark where w=? and k!='follow'",w)
             query('delete from art where id=?',w)
             db().commit()
-            if a['url'].startswith('/media/'):
-                (data/'uploads'/Path(a['url']).name).unlink(missing_ok=True)
+            for url in {a['url'],a['cover'],a['backdrop']}:
+                if url and url.startswith('/media/'):
+                    (data/'uploads'/Path(url).name).unlink(missing_ok=True)
     db().commit()
     return feed(u)
 
@@ -307,6 +336,7 @@ def feed(u):
         from art join users on author=users.id left join history h on h.w=art.id and h.uid=? order by art.id desc""",u,u),
         marks=rows('select w,k from mark where uid=?',u)),u)
 
+    result['creators']=rows("select users.id author,coalesce(nick,name) name from users join mark on users.id=mark.w where mark.uid=? and mark.k='follow'",u)
     result['records']=records(u)
     result.update(json.loads(a['design'] or '{}'))
     for art in result['works']:
@@ -316,10 +346,18 @@ def feed(u):
         art.update(json.loads(frozen) if frozen and art['stamped'] else defaults)
     return result
 
-def upload(f):
+def media_path(ext):
+    folder=data/'uploads'
+    folder.mkdir(exist_ok=True)
+    path=folder/(token_hex(16)+'.'+ext)
+    g.setdefault('pending_media',[]).append(path)
+    return path,'/media/'+path.name
+
+def upload(f,allowed=('图片',),poster=None):
     ext=f.filename.lower().split('.')[-1]
-    head=f.read(128)
-    f.seek(0)
+    kind=('图片' if ext in ('jpg','jpeg','png','gif','webp') else
+          '视频' if ext in ('mp4','webm') else '音频')
+    if kind not in allowed:abort(400)
     if ext in 'jpg jpeg png gif webp'.split():
         try:
             with Image.open(f) as im:
@@ -328,19 +366,24 @@ def upload(f):
         except Exception:abort(400)
         kind='图片'
     else:
-        valid={'mp4':head[4:8]==b'ftyp','webm':head.startswith(bytes.fromhex('1a45dfa3')),
-        'mp3':head.startswith((b'ID3',b'\xff\xfb',b'\xff\xf3',b'\xff\xf2')),
-        'wav':head[8:12]==b'WAVE','ogg':head.startswith(b'OggS'),'flac':head.startswith(b'fLaC'),'m4a':head[4:8]==b'ftyp'}
-        if not valid.get(ext):abort(400)
-        kind='视频' if ext in ('mp4','webm') else '音频'
-    path=data/'uploads'
-    path.mkdir(exist_ok=True)
-    name=token_hex(16)+'.'+ext
-    # Pillow verification leaves the stream partway through the image.
+        formats={'mp4':'mov','webm':'matroska','mp3':'mp3','wav':'wav','ogg':'ogg','flac':'flac','m4a':'mov'}
+        if ext not in formats:abort(400)
+        try:
+            # Inspect actual tracks, excluding embedded album art.
+            with av.open(f.stream,format=formats[ext],options={'protocol_whitelist':'file'}) as media:
+                videos=[v for v in media.streams.video if not v.disposition & av.stream.Disposition.attached_pic]
+                if bool(videos)!=(kind=='视频'):raise ValueError
+                stream=videos[0] if videos else media.streams.audio[0]
+                frame=next(media.decode(stream))
+                if videos and poster is not None:
+                    image=frame.to_image()
+                    image.thumbnail((1280,1280))
+                    poster.append(image)
+        except (ValueError,IndexError,StopIteration,OSError,av.error.FFmpegError):abort(400)
+    path,url=media_path(ext)
     f.seek(0)
-    g.pending_media=path/name
-    f.save(g.pending_media)
-    return kind,'/media/'+name
+    f.save(path)
+    return kind,url
 
 @app.post('/api/<op>')
 def api(op):
@@ -398,6 +441,19 @@ def api(op):
     if op in ('decor','folder','move','dropfolder','edit','delete','feature'):
         query('begin immediate')
         return studio(op,u,d)
+    if op in ('creator','authorInfo'):
+        target=d.get('author',type=int)
+        if target is None or not 0<target<2**63:abort(400)
+        if op=='creator':query('begin immediate')
+        person=query('select id,coalesce(nick,name) name,avatar,bio,skin from users where id=?',target).fetchone()
+        if not person:abort(404)
+        if op=='authorInfo':return dict(person=dict(person))
+        if target==u or d.get('active') not in ('0','1'):abort(400)
+        if d['active']=='1':
+            if query("insert or ignore into mark values(?,?,'follow')",u,target).rowcount:notify(target,u,'关注了你',None)
+        else:query("delete from mark where uid=? and w=? and k='follow'",u,target)
+        db().commit()
+        return feed(u)
     if op=='people':
         term=d.get('q','').strip()[:100]
         if not term:return dict(people=[])
@@ -413,9 +469,19 @@ def api(op):
             return {'error':'请填写印文或上传印章图片'}
         title=d['title'].strip()
         if not title:return {'error':'请填写作品名称'}
-        kind,url=upload(request.files['file'])
+        requested=d.get('kind')
+        if requested is not None and requested not in ('图片','视频','音频'):abort(400)
+        if len(request.files.getlist('file'))!=1 or len(request.files.getlist('visual'))>1:abort(400)
+        if set(request.files)-{'file','visual'}:abort(400)
+        kind,url=upload(request.files['file'],[requested] if requested else ['图片','视频','音频'])
+        cover=url if kind=='图片' else '/static/0.jpg'
+        backdrop=None
+        visual=request.files.get('visual')
+        if visual:
+            if kind!='音频':abort(400)
+            cover,backdrop=audio_visual(visual)
         work_id=query('insert into work_ids default values').lastrowid
-        cur=query('insert into art(id,author,title,descr,kind,url,cover,topic) values(?,?,?,?,?,?,?,?)',work_id,u,title[:60],d.get('descr','')[:500],kind,url,url if kind=='图片' else '/static/0.jpg',d.get('topic') if d.get('topic') in TOPICS[:6] else None)
+        cur=query('insert into art(id,author,title,descr,kind,url,cover,backdrop,topic) values(?,?,?,?,?,?,?,?,?)',work_id,u,title[:60],d.get('descr','')[:500],kind,url,cover,backdrop,d.get('topic') if d.get('topic') in TOPICS[:6] else None)
         freeze(cur.lastrowid,u,d)
         if d.get('stamped')=='1':query('update art set stamped=1 where id=?',cur.lastrowid)
         query("insert into inbox(recipient,actor,msg,w) select uid,?, '发布了新作品',? from mark where k='follow' and w=?",u,cur.lastrowid,u)
@@ -441,6 +507,7 @@ def api(op):
             if query('insert or ignore into history(uid,w,stamp) values(?,?,?)',u,w,time.time()).rowcount:
                 query('update art set views=views+1 where id=?',w)
         elif op=='progress':
+            if 'source' in d and d['source']!=a['url']:return {'stale':True}
             dur=d.get('dur',0,type=float)
             if a['kind']=='图片' or not 0<dur<=1e7:abort(400)
             query('update history set pos=?,dur=? where uid=? and w=?',min(pos,dur),dur,u,w)
